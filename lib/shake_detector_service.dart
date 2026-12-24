@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:sensors_plus/sensors_plus.dart';
+import 'smart_sos_service.dart';
 
 /// Service to detect high-level shaking of the device.
 class ShakeDetectorService {
   final VoidCallback onShake;
+  final void Function(double magnitude)? onShakeDetected;
 
   /// Threshold for high-level shaking (m/s^2).
   /// Normal walking/gentle movement is 0-5.
@@ -19,16 +21,26 @@ class ShakeDetectorService {
   final int minSpikes;
   final int spikeWindowMs;
 
+  /// Minimum separation between consecutive counted spikes (in ms) to reject
+  /// adjacent samples from a single impact/drop.
+  final int minSpikeIntervalMs;
+
   StreamSubscription? _streamSubscription;
   int _lastShakeTimestamp = 0;
+  int _lastCountedSpikeTimestamp = 0;
+  bool _sawValleySinceLastSpike = true;
   final List<int> _spikeTimestamps = [];
+
+  bool get isListening => _streamSubscription != null;
 
   ShakeDetectorService({
     required this.onShake,
+    this.onShakeDetected,
     this.shakeThreshold = 20.0,
-    this.shakeCooldownMs = 3000,
+    this.shakeCooldownMs = 3500,
     this.minSpikes = 2,
-    this.spikeWindowMs = 800,
+    this.spikeWindowMs = 1200,
+    this.minSpikeIntervalMs = 140,
   });
 
   /// Starts listening to phone accelerometer motion.
@@ -38,17 +50,17 @@ class ShakeDetectorService {
     try {
       _streamSubscription = userAccelerometerEventStream().listen(
         (UserAccelerometerEvent event) {
-          _processAcceleration(event.x, event.y, event.z);
+          processAccelerationSample(event.x, event.y, event.z);
         },
         onError: (error) {
           // Fallback to standard accelerometer stream if userAccelerometer fails
           _streamSubscription = accelerometerEventStream().listen(
             (AccelerometerEvent event) {
-              // Accelerometer includes 9.8m/s^2 gravity, calculate net magnitude
-              double magnitude =
+              // Accelerometer includes 9.80665 m/s^2 gravity, calculate net magnitude
+              final double magnitude =
                   sqrt(event.x * event.x + event.y * event.y + event.z * event.z);
-              double netMagnitude = (magnitude - 9.8).abs();
-              _processAcceleration(event.x, event.y, netMagnitude);
+              final double netMagnitude = (magnitude - 9.80665).abs();
+              processNetAcceleration(netMagnitude);
             },
           );
         },
@@ -60,26 +72,61 @@ class ShakeDetectorService {
     }
   }
 
-  void _processAcceleration(double x, double y, double z) {
-    double totalAcceleration = sqrt(x * x + y * y + z * z);
-    int now = DateTime.now().millisecondsSinceEpoch;
+  /// Processes a linear (gravity-free) 3-axis acceleration sample.
+  void processAccelerationSample(
+    double x,
+    double y,
+    double z, {
+    int? timestampMs,
+  }) {
+    final double netAcceleration = sqrt(x * x + y * y + z * z);
+    processNetAcceleration(netAcceleration, timestampMs: timestampMs);
+  }
 
-    // Check if in cooldown period
-    if (now - _lastShakeTimestamp < shakeCooldownMs) {
+  /// Processes a precomputed net acceleration magnitude (m/s^2, gravity removed).
+  void processNetAcceleration(
+    double netAcceleration, {
+    int? timestampMs,
+  }) {
+    // If an alert was already dispatched for the current incident, suppress repeated triggers
+    if (SmartSosService.instance.isAlertDispatchedForIncident) {
       return;
     }
 
-    if (totalAcceleration >= shakeThreshold) {
-      // Record spike
+    final int now = timestampMs ?? DateTime.now().millisecondsSinceEpoch;
+
+    // Check if in cooldown period
+    if (_lastShakeTimestamp > 0 && now - _lastShakeTimestamp < shakeCooldownMs) {
+      return;
+    }
+
+    // Track valley between shake oscillations to avoid single-impact false positives
+    if (netAcceleration < shakeThreshold * 0.65) {
+      _sawValleySinceLastSpike = true;
+      return;
+    }
+
+    if (netAcceleration >= shakeThreshold) {
+      final int elapsedSinceLastSpike = now - _lastCountedSpikeTimestamp;
+      if (elapsedSinceLastSpike < minSpikeIntervalMs) {
+        return;
+      }
+      if (!_sawValleySinceLastSpike && elapsedSinceLastSpike < 240) {
+        return;
+      }
+
+      _lastCountedSpikeTimestamp = now;
+      _sawValleySinceLastSpike = false;
       _spikeTimestamps.add(now);
 
       // Remove spikes outside window
       _spikeTimestamps.removeWhere((ts) => now - ts > spikeWindowMs);
 
-      // If we reached required number of high-force spikes in the window or one violent spike (> 30.0)
-      if (_spikeTimestamps.length >= minSpikes || totalAcceleration >= (shakeThreshold * 1.5)) {
+      if (_spikeTimestamps.length >= minSpikes) {
         _lastShakeTimestamp = now;
         _spikeTimestamps.clear();
+        _sawValleySinceLastSpike = true;
+        onShakeDetected?.call(netAcceleration);
         onShake();
       }
     }
@@ -90,5 +137,7 @@ class ShakeDetectorService {
     _streamSubscription?.cancel();
     _streamSubscription = null;
     _spikeTimestamps.clear();
+    _lastCountedSpikeTimestamp = 0;
+    _sawValleySinceLastSpike = true;
   }
 }

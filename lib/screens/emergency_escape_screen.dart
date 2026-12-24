@@ -11,6 +11,7 @@ import '../nearby_police_screen.dart';
 import '../nearby_police_service.dart';
 import '../services/emergency_escape_service.dart';
 import '../ai_guardian_service.dart';
+import '../safety_history_service.dart';
 
 /// Screen representing the Emergency Escape Mode activated during high-risk safety situations.
 class EmergencyEscapeScreen extends StatefulWidget {
@@ -75,6 +76,9 @@ class _EmergencyEscapeScreenState extends State<EmergencyEscapeScreen>
     AIGuardianService.instance.triggerManualSos(
       reason: "Emergency Escape Mode activated.",
     );
+
+    // Record Emergency Escape Mode activation to Safety Timeline.
+    SafetyHistoryService.instance.recordEscapeModeActivated();
 
     _initializeEscapeMode();
   }
@@ -882,18 +886,18 @@ class _EmergencyEscapeScreenState extends State<EmergencyEscapeScreen>
           // Status Item 2: Emergency Contacts Notified
           _buildStatusRow(
             icon: _contactsNotifiedCount > 0
-                ? Icons.check_circle_rounded
+                ? Icons.sms_outlined
                 : (_savedContacts.isNotEmpty ? Icons.info_outline_rounded : Icons.warning_rounded),
             color: _contactsNotifiedCount > 0
-                ? Colors.green.shade700
+                ? Colors.blue.shade700
                 : (_savedContacts.isNotEmpty ? Colors.blue.shade700 : Colors.amber.shade800),
             title: _contactsNotifiedCount > 0
-                ? "Emergency contacts notified"
+                ? "SMS handoff requested"
                 : (_savedContacts.isNotEmpty
                     ? "${_savedContacts.length} Contact(s) ready in app"
                     : "No emergency contacts configured"),
             subtitle: _contactsNotifiedCount > 0
-                ? "$_contactsNotifiedCount contact(s) alerted via SMS dispatch"
+                ? "SMS handoff initiated for $_contactsNotifiedCount contact(s); delivery status is unknown"
                 : (_savedContacts.isNotEmpty
                     ? "Tap 'Call Emergency Contact' to reach out"
                     : "Tap 'Call Emergency Contact' to add trusted contacts"),

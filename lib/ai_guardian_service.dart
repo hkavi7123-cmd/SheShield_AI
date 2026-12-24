@@ -9,6 +9,12 @@ import 'package:geolocator/geolocator.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
 import 'ai_risk_engine.dart';
+import 'smart_sos_service.dart';
+import 'safety_history_service.dart';
+import 'location_stream_coordinator.dart';
+import 'battery_service.dart';
+import 'services/safety_decision_engine.dart';
+import 'services/dempster_shafer_service.dart';
 
 /// Overall safety states determined by the AI Guardian multi-signal engine.
 enum GuardianState {
@@ -36,13 +42,13 @@ enum GuardianState {
     label: "Emergency",
     emoji: "🔴",
     description:
-    "High-severity emergency signal confirmed. Immediate response ready.",
+        "High-severity emergency signal confirmed. Immediate response ready.",
   ),
   protectionInterrupted(
     label: "Protection Interrupted",
     emoji: "⚠️",
     description:
-    "Monitoring feed or sensor heartbeat was temporarily interrupted.",
+        "Monitoring feed or sensor heartbeat was temporarily interrupted.",
   );
 
   final String label;
@@ -179,6 +185,7 @@ class AIGuardianSnapshot {
 
   final RouteSignalState routeState;
   final double currentSpeedKmh;
+  final bool safeZoneExit;
 
   final NetworkSignalState networkState;
   final BatterySignalState batteryState;
@@ -206,6 +213,7 @@ class AIGuardianSnapshot {
     this.currentAddress,
     required this.routeState,
     required this.currentSpeedKmh,
+    required this.safeZoneExit,
     required this.networkState,
     required this.batteryState,
     required this.userActionState,
@@ -238,6 +246,7 @@ class AIGuardianSnapshot {
 
       routeState: RouteSignalState.unknown,
       currentSpeedKmh: 0.0,
+      safeZoneExit: false,
 
       networkState: NetworkSignalState.connected,
       batteryState: BatterySignalState.good,
@@ -270,6 +279,7 @@ class AIGuardianSnapshot {
 
     RouteSignalState? routeState,
     double? currentSpeedKmh,
+    bool? safeZoneExit,
 
     NetworkSignalState? networkState,
     BatterySignalState? batteryState,
@@ -279,53 +289,34 @@ class AIGuardianSnapshot {
   }) {
     return AIGuardianSnapshot(
       state: state ?? this.state,
-      isProtectionActive:
-      isProtectionActive ?? this.isProtectionActive,
-      lastHeartbeat:
-      lastHeartbeat ?? this.lastHeartbeat,
-      lastDecisionTime:
-      lastDecisionTime ?? this.lastDecisionTime,
-      decisionReason:
-      decisionReason ?? this.decisionReason,
+      isProtectionActive: isProtectionActive ?? this.isProtectionActive,
+      lastHeartbeat: lastHeartbeat ?? this.lastHeartbeat,
+      lastDecisionTime: lastDecisionTime ?? this.lastDecisionTime,
+      decisionReason: decisionReason ?? this.decisionReason,
 
-      riskScore:
-      riskScore ?? this.riskScore,
-      riskLevel:
-      riskLevel ?? this.riskLevel,
+      riskScore: riskScore ?? this.riskScore,
+      riskLevel: riskLevel ?? this.riskLevel,
 
-      voiceState:
-      voiceState ?? this.voiceState,
-      lastSpokenWords:
-      lastSpokenWords ?? this.lastSpokenWords,
+      voiceState: voiceState ?? this.voiceState,
+      lastSpokenWords: lastSpokenWords ?? this.lastSpokenWords,
 
-      movementState:
-      movementState ?? this.movementState,
-      movementIntensity:
-      movementIntensity ?? this.movementIntensity,
+      movementState: movementState ?? this.movementState,
+      movementIntensity: movementIntensity ?? this.movementIntensity,
 
-      locationState:
-      locationState ?? this.locationState,
-      latitude:
-      latitude ?? this.latitude,
-      longitude:
-      longitude ?? this.longitude,
-      currentAddress:
-      currentAddress ?? this.currentAddress,
+      locationState: locationState ?? this.locationState,
+      latitude: latitude ?? this.latitude,
+      longitude: longitude ?? this.longitude,
+      currentAddress: currentAddress ?? this.currentAddress,
 
-      routeState:
-      routeState ?? this.routeState,
-      currentSpeedKmh:
-      currentSpeedKmh ?? this.currentSpeedKmh,
+      routeState: routeState ?? this.routeState,
+      currentSpeedKmh: currentSpeedKmh ?? this.currentSpeedKmh,
+      safeZoneExit: safeZoneExit ?? this.safeZoneExit,
 
-      networkState:
-      networkState ?? this.networkState,
-      batteryState:
-      batteryState ?? this.batteryState,
+      networkState: networkState ?? this.networkState,
+      batteryState: batteryState ?? this.batteryState,
 
-      userActionState:
-      userActionState ?? this.userActionState,
-      emergencySpikeCount:
-      emergencySpikeCount ?? this.emergencySpikeCount,
+      userActionState: userActionState ?? this.userActionState,
+      emergencySpikeCount: emergencySpikeCount ?? this.emergencySpikeCount,
     );
   }
 
@@ -334,24 +325,18 @@ class AIGuardianSnapshot {
     return {
       'userId': userId,
 
-      'protectionStatus':
-      isProtectionActive ? 'ACTIVE' : 'INACTIVE',
+      'protectionStatus': isProtectionActive ? 'ACTIVE' : 'INACTIVE',
 
-      'guardianState':
-      state.name,
+      'guardianState': state.name,
 
       // AI Risk Score
-      'riskScore':
-      riskScore,
+      'riskScore': riskScore,
 
-      'riskLevel':
-      riskLevel.name,
+      'riskLevel': riskLevel.name,
 
-      'lastHeartbeat':
-      Timestamp.fromDate(lastHeartbeat),
+      'lastHeartbeat': Timestamp.fromDate(lastHeartbeat),
 
-      'decisionReason':
-      decisionReason,
+      'decisionReason': decisionReason,
 
       'lastKnownLocation': {
         'latitude': latitude,
@@ -360,29 +345,23 @@ class AIGuardianSnapshot {
         'speedKmh': currentSpeedKmh,
       },
 
-      'voiceStatus':
-      voiceState.name,
+      'voiceStatus': voiceState.name,
 
-      'lastSpokenWords':
-      lastSpokenWords,
+      'lastSpokenWords': lastSpokenWords,
 
-      'movementStatus':
-      movementState.name,
+      'movementStatus': movementState.name,
 
-      'movementIntensity':
-      movementIntensity,
+      'movementIntensity': movementIntensity,
 
-      'routeStatus':
-      routeState.name,
+      'routeStatus': routeState.name,
 
-      'networkStatus':
-      networkState.name,
+      'safeZoneExit': safeZoneExit,
 
-      'batteryStatus':
-      batteryState.name,
+      'networkStatus': networkState.name,
 
-      'updatedAt':
-      FieldValue.serverTimestamp(),
+      'batteryStatus': batteryState.name,
+
+      'updatedAt': FieldValue.serverTimestamp(),
     };
   }
 }
@@ -393,34 +372,36 @@ class AIGuardianService extends ChangeNotifier {
   // SINGLETON
   // ===========================================================================
 
-  static final AIGuardianService instance =
-  AIGuardianService._internal();
+  static final AIGuardianService instance = AIGuardianService._internal();
 
-  AIGuardianService._internal();
+  AIGuardianService._internal() {
+    BatteryService.instance.addListener(_onBatteryServiceChanged);
+  }
 
   // ===========================================================================
   // INTERNAL STATE
   // ===========================================================================
 
-  AIGuardianSnapshot _snapshot =
-  AIGuardianSnapshot.initial();
+  AIGuardianSnapshot _snapshot = AIGuardianSnapshot.initial();
 
-  AIGuardianSnapshot get snapshot =>
-      _snapshot;
+  AIGuardianSnapshot get snapshot => _snapshot;
 
-  final StreamController<AIGuardianSnapshot>
-  _streamController =
-  StreamController<AIGuardianSnapshot>.broadcast();
+  final StreamController<AIGuardianSnapshot> _streamController =
+      StreamController<AIGuardianSnapshot>.broadcast();
 
-  Stream<AIGuardianSnapshot> get stream =>
-      _streamController.stream;
+  Stream<AIGuardianSnapshot> get stream => _streamController.stream;
 
   // ===========================================================================
   // AI RISK ENGINE
   // ===========================================================================
 
-  final AIRiskEngine _riskEngine =
-      AIRiskEngine.instance;
+  final AIRiskEngine _riskEngine = AIRiskEngine.instance;
+
+  // ===========================================================================
+  // SMART SOS ESCALATION
+  // ===========================================================================
+
+  final SmartSosService _smartSos = SmartSosService.instance;
 
   // ===========================================================================
   // BACKGROUND TIMERS & SUBSCRIPTIONS
@@ -429,17 +410,17 @@ class AIGuardianService extends ChangeNotifier {
   Timer? _heartbeatTimer;
   Timer? _deescalationTimer;
 
-  StreamSubscription<Position>?
-  _positionSubscription;
+  StreamSubscription<Position>? _positionSubscription;
 
-  StreamSubscription<UserAccelerometerEvent>?
-  _sensorSubscription;
+  StreamSubscription<UserAccelerometerEvent>? _sensorSubscription;
 
-  DateTime _lastVoiceKeywordTimestamp =
-  DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastVoiceKeywordTimestamp = DateTime.fromMillisecondsSinceEpoch(0);
 
-  DateTime _lastAbnormalMovementTimestamp =
-  DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastAbnormalMovementTimestamp = DateTime.fromMillisecondsSinceEpoch(
+    0,
+  );
+
+  bool _safeZoneExitSignal = false;
 
   // ===========================================================================
   // CONFIGURATION
@@ -463,9 +444,11 @@ class AIGuardianService extends ChangeNotifier {
 
     final now = DateTime.now();
 
-    _riskEngine.resetRisk(
-      notify: false,
-    );
+    _riskEngine.resetRisk(notify: false);
+
+    _smartSos.reset();
+    // Preserve a Safe Zone state detected before Protection was activated.
+    _safeZoneExitSignal = _snapshot.safeZoneExit;
 
     _snapshot = _snapshot.copyWith(
       isProtectionActive: true,
@@ -474,14 +457,12 @@ class AIGuardianService extends ChangeNotifier {
 
       state: GuardianState.safe,
 
-      decisionReason:
-      "Protection initialized. Signals verified safe.",
+      decisionReason: "Protection initialized. Signals verified safe.",
 
       riskScore: 0,
       riskLevel: RiskLevel.safe,
 
-      userActionState:
-      UserActionSignalState.none,
+      userActionState: UserActionSignalState.none,
     );
 
     _startHeartbeatTimer();
@@ -495,9 +476,7 @@ class AIGuardianService extends ChangeNotifier {
     _syncToFirestore();
 
     if (kDebugMode) {
-      print(
-        "🛡️ AI Guardian: Protection started successfully.",
-      );
+      print("🛡️ AI Guardian: Protection started successfully.");
     }
   }
 
@@ -511,48 +490,47 @@ class AIGuardianService extends ChangeNotifier {
 
     _positionSubscription?.cancel();
     _positionSubscription = null;
+    unawaited(
+      LocationStreamCoordinator.instance.release(
+        LocationStreamCoordinator.aiGuardianOwner,
+      ),
+    );
 
     _sensorSubscription?.cancel();
     _sensorSubscription = null;
 
-    _riskEngine.resetRisk(
-      notify: false,
-    );
+    _riskEngine.resetRisk(notify: false);
+
+    _smartSos.reset();
 
     final now = DateTime.now();
 
     _snapshot = _snapshot.copyWith(
       isProtectionActive: false,
 
-      state:
-      GuardianState.protectionInactive,
+      state: GuardianState.protectionInactive,
 
       lastHeartbeat: now,
 
       lastDecisionTime: now,
 
-      decisionReason:
-      "Protection stopped by user.",
+      decisionReason: "Protection stopped by user.",
 
       riskScore: 0,
 
-      riskLevel:
-      RiskLevel.safe,
+      riskLevel: RiskLevel.safe,
 
-      userActionState:
-      UserActionSignalState.none,
+      userActionState: UserActionSignalState.none,
 
-      voiceState:
-      VoiceSignalState.normal,
+      voiceState: VoiceSignalState.normal,
 
-      movementState:
-      MovementSignalState.normal,
+      movementState: MovementSignalState.normal,
 
-      movementIntensity:
-      0.0,
+      movementIntensity: 0.0,
 
-      currentSpeedKmh:
-      0.0,
+      currentSpeedKmh: 0.0,
+
+      safeZoneExit: false,
     );
 
     _notify();
@@ -560,9 +538,7 @@ class AIGuardianService extends ChangeNotifier {
     _syncToFirestore();
 
     if (kDebugMode) {
-      print(
-        "🛡️ AI Guardian: Protection stopped.",
-      );
+      print("🛡️ AI Guardian: Protection stopped.");
     }
   }
 
@@ -574,10 +550,8 @@ class AIGuardianService extends ChangeNotifier {
     _heartbeatTimer?.cancel();
 
     _heartbeatTimer = Timer.periodic(
-      const Duration(
-        seconds: _heartbeatIntervalSeconds,
-      ),
-          (timer) {
+      const Duration(seconds: _heartbeatIntervalSeconds),
+      (timer) {
         _tickHeartbeat();
       },
     );
@@ -590,23 +564,17 @@ class AIGuardianService extends ChangeNotifier {
 
     final now = DateTime.now();
 
-    final secondsSinceHeartbeat =
-        now
-            .difference(
-          _snapshot.lastHeartbeat,
-        )
-            .inSeconds;
+    final secondsSinceHeartbeat = now
+        .difference(_snapshot.lastHeartbeat)
+        .inSeconds;
 
-    if (secondsSinceHeartbeat >
-        _heartbeatTimeoutThresholdSeconds &&
-        _snapshot.state !=
-            GuardianState.emergency) {
+    if (secondsSinceHeartbeat > _heartbeatTimeoutThresholdSeconds &&
+        _snapshot.state != GuardianState.emergency) {
       _snapshot = _snapshot.copyWith(
-        state:
-        GuardianState.protectionInterrupted,
+        state: GuardianState.protectionInterrupted,
 
         decisionReason:
-        "Monitoring heartbeat signal lost ($secondsSinceHeartbeat s ago).",
+            "Monitoring heartbeat signal lost ($secondsSinceHeartbeat s ago).",
       );
 
       _notify();
@@ -614,10 +582,7 @@ class AIGuardianService extends ChangeNotifier {
       return;
     }
 
-    _snapshot =
-        _snapshot.copyWith(
-          lastHeartbeat: now,
-        );
+    _snapshot = _snapshot.copyWith(lastHeartbeat: now);
 
     _evaluateDecisionEngine();
 
@@ -634,18 +599,14 @@ class AIGuardianService extends ChangeNotifier {
   }) {
     final now = DateTime.now();
 
-    if (state ==
-        VoiceSignalState.keywordDetected) {
-      _lastVoiceKeywordTimestamp =
-          now;
+    if (state == VoiceSignalState.keywordDetected) {
+      _lastVoiceKeywordTimestamp = now;
     }
 
     _snapshot = _snapshot.copyWith(
       voiceState: state,
 
-      lastSpokenWords:
-      recognizedWords ??
-          _snapshot.lastSpokenWords,
+      lastSpokenWords: recognizedWords ?? _snapshot.lastSpokenWords,
 
       lastHeartbeat: now,
     );
@@ -665,17 +626,14 @@ class AIGuardianService extends ChangeNotifier {
   }) {
     final now = DateTime.now();
 
-    if (state ==
-        MovementSignalState.abnormal) {
-      _lastAbnormalMovementTimestamp =
-          now;
+    if (state == MovementSignalState.abnormal) {
+      _lastAbnormalMovementTimestamp = now;
     }
 
     _snapshot = _snapshot.copyWith(
       movementState: state,
 
-      movementIntensity:
-      intensity,
+      movementIntensity: intensity,
 
       lastHeartbeat: now,
     );
@@ -694,8 +652,7 @@ class AIGuardianService extends ChangeNotifier {
     required double longitude,
     String? address,
     double speedKmh = 0.0,
-    LocationSignalState state =
-        LocationSignalState.active,
+    LocationSignalState state = LocationSignalState.active,
   }) {
     final now = DateTime.now();
 
@@ -704,46 +661,49 @@ class AIGuardianService extends ChangeNotifier {
 
       longitude: longitude,
 
-      currentAddress:
-      address ??
-          _snapshot.currentAddress,
+      currentAddress: address ?? _snapshot.currentAddress,
 
-      currentSpeedKmh:
-      speedKmh,
+      currentSpeedKmh: speedKmh,
 
-      locationState:
-      state,
+      locationState: state,
 
-      lastHeartbeat:
-      now,
+      lastHeartbeat: now,
     );
 
-    _evaluateRoutePattern(
-      latitude,
-      longitude,
-      speedKmh,
-    );
+    _evaluateRoutePattern(latitude, longitude, speedKmh);
 
     _evaluateDecisionEngine();
 
     _notify();
   }
 
+  /// Updates the Safe Zone signal without bypassing the Guardian decision
+  /// pipeline. Leaving a zone is deliberately a low-severity input only.
+  void updateSafeZoneSignal({required bool hasExitedSafeZone}) {
+    _safeZoneExitSignal = hasExitedSafeZone;
+    _snapshot = _snapshot.copyWith(
+      safeZoneExit: hasExitedSafeZone,
+      lastHeartbeat: DateTime.now(),
+      decisionReason: hasExitedSafeZone
+          ? 'Safe Zone exit detected. Continuing contextual monitoring.'
+          : 'User is inside a configured Safe Zone.',
+    );
+
+    if (_snapshot.isProtectionActive) {
+      _evaluateDecisionEngine();
+    }
+    _notifySafely();
+  }
+
   // ===========================================================================
   // ROUTE SIGNAL
   // ===========================================================================
 
-  void updateRouteSignal(
-      RouteSignalState state, {
-        String? reason,
-      }) {
+  void updateRouteSignal(RouteSignalState state, {String? reason}) {
     _snapshot = _snapshot.copyWith(
-      routeState:
-      state,
+      routeState: state,
 
-      decisionReason:
-      reason ??
-          _snapshot.decisionReason,
+      decisionReason: reason ?? _snapshot.decisionReason,
     );
 
     _evaluateDecisionEngine();
@@ -759,60 +719,51 @@ class AIGuardianService extends ChangeNotifier {
   // MANUAL SOS
   // ===========================================================================
 
-  void triggerManualSos({
-    String? reason,
-  }) {
+  void triggerManualSos({String? reason}) {
     final now = DateTime.now();
 
-    final AIRiskResult riskResult =
-    _riskEngine.calculateRisk(
-      unexpectedRoute:
-      _snapshot.routeState ==
-          RouteSignalState.unusual,
+    final AIRiskResult riskResult = _riskEngine.calculateRisk(
+      unexpectedRoute: _snapshot.routeState == RouteSignalState.unusual,
 
-      abnormalMovement:
-      _snapshot.movementState ==
-          MovementSignalState.abnormal,
+      abnormalMovement: _snapshot.movementState == MovementSignalState.abnormal,
 
-      emergencyVoice:
-      _snapshot.voiceState ==
-          VoiceSignalState.keywordDetected,
+      emergencyVoice: _snapshot.voiceState == VoiceSignalState.keywordDetected,
 
-      suspiciousTransport:
-      _isSuspiciousTransport(),
+      suspiciousTransport: _isSuspiciousTransport(),
+
+      safeZoneExit: _safeZoneExitSignal,
 
       notify: false,
     );
 
+    // Escalate Smart SOS state to emergency immediately for manual SOS
+    _smartSos.escalateToEmergency(
+      reason: reason ?? "Manual SOS was triggered by the user.",
+      riskScore: 100,
+    );
+
     _snapshot = _snapshot.copyWith(
-      state:
-      GuardianState.emergency,
+      state: GuardianState.emergency,
 
-      userActionState:
-      UserActionSignalState.manualSosTriggered,
+      userActionState: UserActionSignalState.manualSosTriggered,
 
-      decisionReason:
-      reason ??
-          "Manual SOS was triggered by the user.",
+      decisionReason: reason ?? "Manual SOS was triggered by the user.",
 
-      emergencySpikeCount:
-      _snapshot.emergencySpikeCount + 1,
+      emergencySpikeCount: _snapshot.emergencySpikeCount + 1,
 
-      lastDecisionTime:
-      now,
+      lastDecisionTime: now,
 
-      lastHeartbeat:
-      now,
+      lastHeartbeat: now,
 
       riskScore: 100,
 
-      riskLevel:
-      RiskLevel.emergency,
+      riskLevel: RiskLevel.emergency,
     );
 
-    debugPrint(
-      "Manual SOS → Previous calculated risk: ${riskResult.score}",
-    );
+    debugPrint("Manual SOS → Previous calculated risk: ${riskResult.score}");
+
+    // Record manual SOS to Safety Timeline.
+    SafetyHistoryService.instance.recordManualSos();
 
     _notify();
 
@@ -827,20 +778,35 @@ class AIGuardianService extends ChangeNotifier {
     final now = DateTime.now();
 
     _snapshot = _snapshot.copyWith(
-      userActionState:
-      UserActionSignalState.manualSosCancelled,
+      userActionState: UserActionSignalState.manualSosCancelled,
 
-      decisionReason:
-      "Manual SOS was resolved/cancelled by the user.",
+      decisionReason: "Manual SOS was resolved/cancelled by the user.",
 
-      lastDecisionTime:
-      now,
+      lastDecisionTime: now,
 
-      lastHeartbeat:
-      now,
+      lastHeartbeat: now,
     );
 
     _evaluateDecisionEngine();
+
+    _smartSos.evaluate(
+      _riskEngine.calculateRisk(
+        unexpectedRoute: _snapshot.routeState == RouteSignalState.unusual,
+
+        abnormalMovement:
+            _snapshot.movementState == MovementSignalState.abnormal,
+
+        emergencyVoice:
+            _snapshot.voiceState == VoiceSignalState.keywordDetected,
+
+        suspiciousTransport: _isSuspiciousTransport(),
+
+        notify: false,
+      ),
+    );
+
+    // Record SOS cancellation to Safety Timeline.
+    SafetyHistoryService.instance.recordSosCancelled();
 
     _notify();
 
@@ -856,16 +822,27 @@ class AIGuardianService extends ChangeNotifier {
     BatterySignalState? battery,
   }) {
     _snapshot = _snapshot.copyWith(
-      networkState:
-      network ??
-          _snapshot.networkState,
+      networkState: network ?? _snapshot.networkState,
 
-      batteryState:
-      battery ??
-          _snapshot.batteryState,
+      batteryState: battery ?? _snapshot.batteryState,
     );
 
     _notify();
+  }
+
+  void _onBatteryServiceChanged() {
+    final battery = BatteryService.instance;
+    final BatterySignalState state;
+    if (battery.isCharging) {
+      state = BatterySignalState.charging;
+    } else if (battery.batteryLevel > 50) {
+      state = BatterySignalState.good;
+    } else if (battery.batteryLevel >= 20) {
+      state = BatterySignalState.normal;
+    } else {
+      state = BatterySignalState.low;
+    }
+    updateSystemHealth(battery: state);
   }
 
   // ===========================================================================
@@ -874,42 +851,28 @@ class AIGuardianService extends ChangeNotifier {
 
   void _startLocationTelemetry() {
     _positionSubscription?.cancel();
+    final locationFeed = LocationStreamCoordinator.instance;
+    _positionSubscription = locationFeed.positions.listen(
+      (Position position) {
+        updateLocationSignal(
+          latitude: position.latitude,
 
-    _positionSubscription =
-        Geolocator.getPositionStream(
-          locationSettings:
-          const LocationSettings(
-            accuracy:
-            LocationAccuracy.high,
+          longitude: position.longitude,
 
-            distanceFilter: 5,
-          ),
-        ).listen(
-              (Position position) {
-            updateLocationSignal(
-              latitude:
-              position.latitude,
+          speedKmh: position.speed * 3.6,
 
-              longitude:
-              position.longitude,
-
-              speedKmh:
-              position.speed * 3.6,
-
-              state:
-              LocationSignalState.active,
-            );
-          },
-          onError: (e) {
-            _snapshot =
-                _snapshot.copyWith(
-                  locationState:
-                  LocationSignalState.unavailable,
-                );
-
-            _notify();
-          },
+          state: LocationSignalState.active,
         );
+      },
+      onError: (e) {
+        _snapshot = _snapshot.copyWith(
+          locationState: LocationSignalState.unavailable,
+        );
+
+        _notify();
+      },
+    );
+    locationFeed.acquire(LocationStreamCoordinator.aiGuardianOwner);
   }
 
   // ===========================================================================
@@ -920,44 +883,27 @@ class AIGuardianService extends ChangeNotifier {
     _sensorSubscription?.cancel();
 
     try {
-      _sensorSubscription =
-          userAccelerometerEventStream()
-              .listen(
-                (UserAccelerometerEvent event) {
-              final double magnitude =
-              sqrt(
-                event.x * event.x +
-                    event.y * event.y +
-                    event.z * event.z,
-              );
+      _sensorSubscription = userAccelerometerEventStream().listen((
+        UserAccelerometerEvent event,
+      ) {
+        final double magnitude = sqrt(
+          event.x * event.x + event.y * event.y + event.z * event.z,
+        );
 
-              MovementSignalState
-              evaluatedMovement;
+        MovementSignalState evaluatedMovement;
 
-              if (magnitude >= 18.5) {
-                evaluatedMovement =
-                    MovementSignalState.abnormal;
-              } else if (magnitude >= 14.0) {
-                evaluatedMovement =
-                    MovementSignalState.high;
-              } else if (magnitude >= 3.0) {
-                evaluatedMovement =
-                    MovementSignalState.light;
-              } else {
-                evaluatedMovement =
-                    MovementSignalState.normal;
-              }
+        if (magnitude >= 18.5) {
+          evaluatedMovement = MovementSignalState.abnormal;
+        } else if (magnitude >= 14.0) {
+          evaluatedMovement = MovementSignalState.high;
+        } else if (magnitude >= 3.0) {
+          evaluatedMovement = MovementSignalState.light;
+        } else {
+          evaluatedMovement = MovementSignalState.normal;
+        }
 
-              updateMovementSignal(
-                state:
-                evaluatedMovement,
-
-                intensity:
-                magnitude,
-              );
-            },
-            onError: (_) {},
-          );
+        updateMovementSignal(state: evaluatedMovement, intensity: magnitude);
+      }, onError: (_) {});
     } catch (_) {}
   }
 
@@ -965,69 +911,77 @@ class AIGuardianService extends ChangeNotifier {
   // ROUTE PATTERN
   // ===========================================================================
 
-  void _evaluateRoutePattern(
-      double lat,
-      double lng,
-      double speedKmh,
-      ) {
+  void _evaluateRoutePattern(double lat, double lng, double speedKmh) {
     RouteSignalState route;
 
     if (speedKmh > 120.0) {
-      route =
-          RouteSignalState.unusual;
+      route = RouteSignalState.unusual;
     } else if (speedKmh < 0.5) {
-      route =
-          RouteSignalState.stationary;
+      route = RouteSignalState.stationary;
     } else {
-      route =
-          RouteSignalState.normal;
+      route = RouteSignalState.normal;
     }
 
-    _snapshot =
-        _snapshot.copyWith(
-          routeState:
-          route,
-        );
+    _snapshot = _snapshot.copyWith(routeState: route);
   }
 
   // ===========================================================================
-  // AI RISK SCORE
+  // AI RISK SCORE + SMART SOS
   // ===========================================================================
 
   bool _isSuspiciousTransport() {
     return _snapshot.currentSpeedKmh >= 7.0 &&
-        _snapshot.routeState ==
-            RouteSignalState.unusual;
+        _snapshot.routeState == RouteSignalState.unusual;
   }
 
   void _updateRiskScore() {
-    final AIRiskResult riskResult =
-    _riskEngine.calculateRisk(
-      unexpectedRoute:
-      _snapshot.routeState ==
-          RouteSignalState.unusual,
+    final AIRiskResult riskResult = _riskEngine.calculateRisk(
+      unexpectedRoute: _snapshot.routeState == RouteSignalState.unusual,
 
-      abnormalMovement:
-      _snapshot.movementState ==
-          MovementSignalState.abnormal,
+      abnormalMovement: _snapshot.movementState == MovementSignalState.abnormal,
 
-      emergencyVoice:
-      _snapshot.voiceState ==
-          VoiceSignalState.keywordDetected,
+      emergencyVoice: _snapshot.voiceState == VoiceSignalState.keywordDetected,
 
-      suspiciousTransport:
-      _isSuspiciousTransport(),
+      suspiciousTransport: _isSuspiciousTransport(),
+
+      safeZoneExit: _safeZoneExitSignal,
 
       notify: false,
     );
 
     _snapshot = _snapshot.copyWith(
-      riskScore:
-      riskResult.score,
+      riskScore: riskResult.score,
 
-      riskLevel:
-      riskResult.level,
+      riskLevel: riskResult.level,
     );
+
+    // -------------------------------------------------------------------------
+    // SMART SOS ESCALATION
+    // -------------------------------------------------------------------------
+    //
+    // Send the current AI Risk Result to Smart SOS.
+    //
+    // Smart SOS does NOT directly send SMS here.
+    // It only decides the required escalation level.
+    //
+    // This keeps the decision layer separate from
+    // the existing SOS communication flow.
+    // -------------------------------------------------------------------------
+
+    _smartSos.evaluate(riskResult);
+
+    // -------------------------------------------------------------------------
+    // SAFETY TIMELINE RECORDING
+    // -------------------------------------------------------------------------
+    //
+    // Record meaningful Smart SOS level changes to Firestore.
+    //
+    // SafetyHistoryService.recordSmartSosEvent() has built-in
+    // deduplication that only writes when the level actually changes,
+    // so calling this on every heartbeat is safe.
+    // -------------------------------------------------------------------------
+
+    SafetyHistoryService.instance.recordSmartSosEvent(_smartSos.result);
   }
 
   // ===========================================================================
@@ -1037,36 +991,31 @@ class AIGuardianService extends ChangeNotifier {
   void _evaluateDecisionEngine() {
     if (!_snapshot.isProtectionActive) {
       _snapshot = _snapshot.copyWith(
-        state:
-        GuardianState.protectionInactive,
+        state: GuardianState.protectionInactive,
 
-        decisionReason:
-        "AI Guardian protection is currently inactive.",
+        decisionReason: "AI Guardian protection is currently inactive.",
       );
 
       return;
     }
 
     // Always update AI Risk Score first.
+    // This also updates Smart SOS.
     _updateRiskScore();
 
     // -------------------------------------------------------------------------
     // MANUAL SOS HAS HIGHEST PRIORITY
     // -------------------------------------------------------------------------
 
-    if (_snapshot.userActionState ==
-        UserActionSignalState.manualSosTriggered) {
+    if (_snapshot.userActionState == UserActionSignalState.manualSosTriggered) {
       _snapshot = _snapshot.copyWith(
-        state:
-        GuardianState.emergency,
+        state: GuardianState.emergency,
 
         riskScore: 100,
 
-        riskLevel:
-        RiskLevel.emergency,
+        riskLevel: RiskLevel.emergency,
 
-        decisionReason:
-        "Manual SOS triggered by user action.",
+        decisionReason: "Manual SOS triggered by user action.",
       );
 
       return;
@@ -1074,106 +1023,126 @@ class AIGuardianService extends ChangeNotifier {
 
     final now = DateTime.now();
 
+    // -------------------------------------------------------------------------
+    // DEMPSTER–SHAFER EVIDENCE FUSION
+    // -------------------------------------------------------------------------
+    final dstEngine = SafetyDecisionEngine.instance;
     final bool hasRecentVoiceEmergency =
-        now
-            .difference(
-          _lastVoiceKeywordTimestamp,
-        )
-            .inSeconds <=
-            _voiceWindowSeconds;
-
+        now.difference(_lastVoiceKeywordTimestamp).inSeconds <=
+        _voiceWindowSeconds;
     final bool hasRecentAbnormalMovement =
-        now
-            .difference(
-          _lastAbnormalMovementTimestamp,
-        )
-            .inSeconds <=
-            _movementWindowSeconds;
+        now.difference(_lastAbnormalMovementTimestamp).inSeconds <=
+        _movementWindowSeconds;
+
+    dstEngine.submitEvidence(dstEngine.createVoiceEvidence(
+      isKeywordDetected: _snapshot.voiceState == VoiceSignalState.keywordDetected || hasRecentVoiceEmergency,
+      isListening: _snapshot.voiceState == VoiceSignalState.listening,
+      timestamp: now,
+      detail: _snapshot.lastSpokenWords != null ? "Words: '${_snapshot.lastSpokenWords}'" : null,
+    ));
+
+    dstEngine.submitEvidence(dstEngine.createMotionEvidence(
+      isAbnormalMovement: _snapshot.movementState == MovementSignalState.abnormal || hasRecentAbnormalMovement,
+      isHighMovement: _snapshot.movementState == MovementSignalState.high,
+      timestamp: now,
+    ));
+
+    dstEngine.submitEvidence(dstEngine.createSafeZoneEvidence(
+      isInsideSafeZone: !_safeZoneExitSignal,
+      isOutsideSafeZone: _safeZoneExitSignal,
+      timestamp: now,
+    ));
+
+    dstEngine.submitEvidence(dstEngine.createRouteEvidence(
+      isUnexpectedRoute: _snapshot.routeState == RouteSignalState.unusual,
+      timestamp: now,
+    ));
 
     final bool hasUnusualRoute =
-        _snapshot.routeState ==
-            RouteSignalState.unusual;
+        _snapshot.routeState == RouteSignalState.unusual;
 
     final bool hasHighMovement =
-        _snapshot.movementState ==
-            MovementSignalState.high;
+        _snapshot.movementState == MovementSignalState.high;
 
-    GuardianState nextState =
-        GuardianState.safe;
+    GuardianState nextState = GuardianState.safe;
 
     String nextReason =
         "All incoming signals (Voice, Movement, GPS, Route) are normal.";
 
     // -------------------------------------------------------------------------
-    // MULTI-SIGNAL CORRELATION
+    // DEMPSTER–SHAFER DECISION FUSION & MULTI-SIGNAL CORRELATION
     // -------------------------------------------------------------------------
+    final dstResult = dstEngine.result;
+    final bool isDstEmergency =
+        dstResult.assessmentLevel == DstAssessmentLevel.emergency;
 
-    if (hasRecentVoiceEmergency &&
+    if (isDstEmergency) {
+      nextState = GuardianState.emergency;
+
+      nextReason =
+          "Dempster-Shafer multi-sensor emergency confirmed (Belief: ${(dstResult.beliefEmergency * 100).toStringAsFixed(0)}%, Conflict: ${dstResult.conflictK.toStringAsFixed(2)}).";
+    } else if (hasRecentVoiceEmergency &&
         hasRecentAbnormalMovement &&
         hasUnusualRoute) {
-      nextState =
-          GuardianState.emergency;
+      nextState = GuardianState.emergency;
 
       nextReason =
-      "Multi-signal emergency confirmed (Voice trigger + Abnormal motion + Route anomaly).";
-    } else if (hasRecentVoiceEmergency &&
-        hasRecentAbnormalMovement) {
-      nextState =
-          GuardianState.potentialEmergency;
+          "Multi-signal emergency confirmed (Voice trigger + Abnormal motion + Route anomaly).";
+    } else if (hasRecentVoiceEmergency && hasRecentAbnormalMovement) {
+      nextState = GuardianState.potentialEmergency;
 
       nextReason =
-      "Correlated signals detected: Emergency voice keyword + Abnormal sudden movement.";
-    } else if (hasUnusualRoute &&
-        hasRecentAbnormalMovement) {
-      nextState =
-          GuardianState.potentialEmergency;
+          "Correlated signals detected: Emergency voice keyword + Abnormal sudden movement.";
+    } else if (hasUnusualRoute && hasRecentAbnormalMovement) {
+      nextState = GuardianState.potentialEmergency;
 
       nextReason =
-      "Correlated signals detected: Unusual route/speed anomaly + Abnormal sudden movement.";
-    } else if (hasRecentVoiceEmergency &&
-        hasUnusualRoute) {
-      nextState =
-          GuardianState.potentialEmergency;
+          "Correlated signals detected: Unusual route/speed anomaly + Abnormal sudden movement.";
+    } else if (hasRecentVoiceEmergency && hasUnusualRoute) {
+      nextState = GuardianState.potentialEmergency;
 
       nextReason =
-      "Correlated signals detected: Emergency voice keyword + Route anomaly.";
+          "Correlated signals detected: Emergency voice keyword + Route anomaly.";
     } else if (hasRecentVoiceEmergency) {
-      nextState =
-          GuardianState.attention;
+      nextState = GuardianState.attention;
 
       nextReason =
-      "Emergency keyword captured. Monitoring for secondary movement/route confirmation.";
+          "Emergency keyword captured. Monitoring for secondary movement/route confirmation.";
     } else if (hasRecentAbnormalMovement) {
-      nextState =
-          GuardianState.attention;
+      nextState = GuardianState.attention;
 
       nextReason =
-      "Sudden motion spike observed. Evaluating environment for secondary signals.";
-    } else if (hasUnusualRoute ||
-        hasHighMovement) {
-      nextState =
-          GuardianState.attention;
+          "Sudden motion spike observed. Evaluating environment for secondary signals.";
+    } else if (hasUnusualRoute || hasHighMovement) {
+      nextState = GuardianState.attention;
 
       nextReason =
-      "Single attention signal: ${hasUnusualRoute ? 'Unusual route deviation' : 'High movement activity'}.";
+          "Single attention signal: ${hasUnusualRoute ? 'Unusual route deviation' : 'High movement activity'}.";
+    } else if (_snapshot.safeZoneExit) {
+      nextState = GuardianState.attention;
+      nextReason =
+          "Safe Zone exit detected. Monitoring for additional safety signals.";
     } else {
-      nextState =
-          GuardianState.safe;
+      nextState = GuardianState.safe;
 
-      nextReason =
-      "All environmental signals verified in safe baseline.";
+      nextReason = "All environmental signals verified in safe baseline.";
     }
 
     _snapshot = _snapshot.copyWith(
-      state:
-      nextState,
+      state: nextState,
 
-      decisionReason:
-      nextReason,
+      decisionReason: nextReason,
 
-      lastDecisionTime:
-      now,
+      lastDecisionTime: now,
     );
+
+    // Connect AI Guardian & DST emergency decisions to the existing emergency workflow
+    if (nextState == GuardianState.emergency) {
+      if (!_smartSos.isAlertDispatchedForIncident && !_smartSos.shouldEscalate) {
+        _smartSos.escalateToEmergency(reason: nextReason);
+        SafetyHistoryService.instance.recordSmartSosEvent(_smartSos.result);
+      }
+    }
   }
 
   // ===========================================================================
@@ -1182,35 +1151,23 @@ class AIGuardianService extends ChangeNotifier {
 
   Future<void> _syncToFirestore() async {
     try {
-      final user =
-          FirebaseAuth.instance.currentUser;
+      final user = FirebaseAuth.instance.currentUser;
 
       if (user == null) {
         return;
       }
 
-      final docRef =
-      FirebaseFirestore.instance
-          .collection(
-        'guardian_sessions',
-      )
-          .doc(
-        user.uid,
-      );
+      final docRef = FirebaseFirestore.instance
+          .collection('guardian_sessions')
+          .doc(user.uid);
 
       await docRef.set(
-        _snapshot.toFirestoreMap(
-          user.uid,
-        ),
-        SetOptions(
-          merge: true,
-        ),
+        _snapshot.toFirestoreMap(user.uid),
+        SetOptions(merge: true),
       );
     } catch (e) {
       if (kDebugMode) {
-        print(
-          "Firestore guardian sync error: $e",
-        );
+        print("Firestore guardian sync error: $e");
       }
     }
   }
@@ -1225,27 +1182,21 @@ class AIGuardianService extends ChangeNotifier {
     }
 
     // Stream update.
-    _streamController.add(
-      _snapshot,
-    );
+    _streamController.add(_snapshot);
 
     // Delay ChangeNotifier notification until
     // after current Flutter frame.
-    WidgetsBinding.instance.addPostFrameCallback(
-          (_) {
-        if (_streamController.isClosed) {
-          return;
-        }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_streamController.isClosed) {
+        return;
+      }
 
-        try {
-          notifyListeners();
-        } catch (e) {
-          debugPrint(
-            "AI Guardian notification error: $e",
-          );
-        }
-      },
-    );
+      try {
+        notifyListeners();
+      } catch (e) {
+        debugPrint("AI Guardian notification error: $e");
+      }
+    });
   }
 
   // ===========================================================================
@@ -1258,26 +1209,20 @@ class AIGuardianService extends ChangeNotifier {
     }
 
     // Send latest snapshot through stream.
-    _streamController.add(
-      _snapshot,
-    );
+    _streamController.add(_snapshot);
 
     // Delay ChangeNotifier notification.
-    WidgetsBinding.instance.addPostFrameCallback(
-          (_) {
-        if (_streamController.isClosed) {
-          return;
-        }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_streamController.isClosed) {
+        return;
+      }
 
-        try {
-          notifyListeners();
-        } catch (e) {
-          debugPrint(
-            "AI Guardian safe notification error: $e",
-          );
-        }
-      },
-    );
+      try {
+        notifyListeners();
+      } catch (e) {
+        debugPrint("AI Guardian safe notification error: $e");
+      }
+    });
   }
 
   // ===========================================================================

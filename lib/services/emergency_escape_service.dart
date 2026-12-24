@@ -9,6 +9,7 @@ import '../emergency_contact.dart';
 import '../nearby_help_service.dart';
 import '../nearby_police_service.dart';
 import '../ai_guardian_service.dart';
+import '../smart_sos_service.dart';
 
 /// Supported emergency states for Emergency Escape Mode
 enum EmergencyEscapeState {
@@ -485,6 +486,7 @@ out center 35;
   static void resolveEmergency() {
     try {
       AIGuardianService.instance.cancelManualSos();
+      SmartSosService.instance.reset();
     } catch (e) {
       debugPrint("Error resolving AI Guardian SOS: $e");
     }

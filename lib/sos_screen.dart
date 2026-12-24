@@ -8,17 +8,35 @@ import 'emergency_contact.dart';
 import 'nearby_help_screen.dart';
 import 'nearby_help_service.dart';
 import 'ai_guardian_service.dart';
+import 'background_guardian_service.dart';
+import 'smart_sos_service.dart';
+import 'location_stream_coordinator.dart';
 import 'services/settings_service.dart';
 import 'screens/emergency_escape_screen.dart';
+import 'safety_history_service.dart';
+import 'connectivity_service.dart';
+import 'safety_event_model.dart';
+import 'ai_risk_engine.dart';
 
 class SosScreen extends StatefulWidget {
-  const SosScreen({super.key});
+  final bool triggeredByShake;
+  final bool sendImmediately;
+
+  const SosScreen({
+    super.key,
+    this.triggeredByShake = false,
+    this.sendImmediately = false,
+  });
 
   @override
   State<SosScreen> createState() => _SosScreenState();
 }
 
 class _SosScreenState extends State<SosScreen> {
+  // -------------------------------------------------------------------------
+  // EXISTING SOS STATE (PRESERVED)
+  // -------------------------------------------------------------------------
+
   late int countdown;
   Timer? timer;
   bool isSending = false;
@@ -28,34 +46,179 @@ class _SosScreenState extends State<SosScreen> {
   Position? _capturedPosition;
   String _capturedAddress = "";
 
+  // -------------------------------------------------------------------------
+  // SMART SOS STATE
+  // -------------------------------------------------------------------------
+
+  /// Latest Smart SOS result snapshot used for UI rendering.
+  SmartSosResult _smartSosResult = SmartSosService.instance.result;
+
+  /// Guard flag to prevent duplicate Smart SOS escalation triggers.
+  /// Once the existing sendSOS() is invoked via Smart SOS escalation,
+  /// this becomes true and further escalation callbacks are ignored.
+  bool _smartSosEscalated = false;
+  bool _alertDispatched = false;
+  bool _locationUnavailable = false;
+  bool _locationPermissionDenied = false;
+
+  // -------------------------------------------------------------------------
+  // DESIGN CONSTANTS (SheShield AI palette)
+  // -------------------------------------------------------------------------
+
+  static const Color _purple = Color(0xFF6C3EF4);
+  static const Color _emergencyRed = Color(0xFFFF3B30);
+  static const Color _safeGreen = Color(0xFF34C759);
+  static const Color _warningAmber = Color(0xFFFF9500);
+  static const Color _prepareOrange = Color(0xFFFF6B00);
+
+  // -------------------------------------------------------------------------
+  // LIFECYCLE
+  // -------------------------------------------------------------------------
+
   @override
   void initState() {
     super.initState();
-    countdown = SettingsService.instance.sosCountdown;
-    startCountdown();
+
+    BackgroundGuardianService.instance.markEmergencyFlowOpened();
+    BackgroundGuardianService.instance.addListener(_onBackgroundGuardianUpdate);
+
+    if (widget.sendImmediately) {
+      countdown = 0;
+      statusMessage = "Emergency confirmed! Dispatching SOS alerts...";
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) sendSOS();
+      });
+    } else {
+      countdown = SettingsService.instance.sosCountdown;
+      startCountdown();
+    }
+
+    // Listen to Smart SOS changes from the AI Guardian decision pipeline.
+    SmartSosService.instance.addListener(_onSmartSosChanged);
   }
 
+  @override
+  void dispose() {
+    timer?.cancel();
+    SmartSosService.instance.removeListener(_onSmartSosChanged);
+    BackgroundGuardianService.instance.removeListener(_onBackgroundGuardianUpdate);
+    BackgroundGuardianService.instance.markEmergencyFlowClosed();
+    LocationStreamCoordinator.instance.setSosActive(false);
+    super.dispose();
+  }
+
+  void _onBackgroundGuardianUpdate() {
+    if (!mounted) return;
+    final bg = BackgroundGuardianService.instance;
+    if (bg.pendingImmediateDispatch && !isSending && !isSent && !_alertDispatched) {
+      bg.consumePendingImmediateDispatch();
+      timer?.cancel();
+      sendSOS();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // SMART SOS LISTENER
+  // -------------------------------------------------------------------------
+
+  /// Called whenever SmartSosService notifies listeners.
+  ///
+  /// Updates the local snapshot for UI and checks whether an automatic
+  /// escalation to the existing SOS flow should occur.
+  ///
+  /// SAFETY RULES:
+  /// - Only escalate when shouldEscalate == true (i.e. EMERGENCY level).
+  /// - Only escalate once (_smartSosEscalated guard).
+  /// - Never escalate if an SOS is already in progress (isSending/isSent).
+  /// - Uses post-frame callback to avoid setState-during-build.
+  void _onSmartSosChanged() {
+    if (!mounted) return;
+
+    final latestResult = SmartSosService.instance.result;
+
+    // Schedule UI update safely after the current frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+
+      setState(() {
+        _smartSosResult = latestResult;
+      });
+
+      // Check for automatic escalation.
+      // When SosScreen was opened by shake detection, preserve the 5-second
+      // countdown so the user has time to cancel false alarms.
+      if (!widget.triggeredByShake &&
+          latestResult.shouldEscalate &&
+          !_smartSosEscalated &&
+          !isSending &&
+          !isSent) {
+        _smartSosEscalated = true;
+
+        // Cancel the manual countdown — Smart SOS is taking over.
+        timer?.cancel();
+
+        debugPrint(
+          "Smart SOS → EMERGENCY escalation triggered "
+          "(Risk Score: ${latestResult.riskScore})",
+        );
+
+        // Trigger the existing SOS flow.
+        sendSOS();
+      }
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // EXISTING SOS LOGIC (FULLY PRESERVED)
+  // -------------------------------------------------------------------------
+
   Future<void> sendSOS() async {
-    if (isSending) return;
+    if (isSending || _alertDispatched || SmartSosService.instance.isAlertDispatchedForIncident) {
+      return;
+    }
+    _alertDispatched = true;
+    SmartSosService.instance.markAlertDispatched();
+    unawaited(BackgroundGuardianService.instance.dismissEmergencyNotification());
 
     timer?.cancel();
+    LocationStreamCoordinator.instance.setSosActive(true);
 
     // Broadcast Manual SOS to AI Guardian
     AIGuardianService.instance.triggerManualSos(
-      reason: "Manual SOS triggered from SOS screen.",
+      reason: widget.triggeredByShake
+          ? "Shake SOS countdown completed."
+          : "Manual SOS triggered from SOS screen.",
     );
 
     setState(() {
       isSending = true;
-      statusMessage = "Accessing GPS location and sending emergency SOS...";
+      statusMessage = "Accessing GPS location and preparing emergency alerts...";
     });
 
     final prefs = await SharedPreferences.getInstance();
     List<String> rawContacts = prefs.getStringList("contacts") ?? [];
 
-    // Request permissions for SMS and Location
+    // Check SMS and Location permissions safely without blocking background/lockscreen dispatch
+    PermissionStatus smsPermission = PermissionStatus.denied;
+    PermissionStatus locationPermission = PermissionStatus.denied;
     try {
-      await [Permission.sms, Permission.location].request();
+      smsPermission = await Permission.sms.status;
+      locationPermission = await Permission.location.status;
+      final isForeground =
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+      if (isForeground) {
+        final toRequest = <Permission>[
+          if (!smsPermission.isGranted) Permission.sms,
+          if (!locationPermission.isGranted) Permission.location,
+        ];
+        if (toRequest.isNotEmpty) {
+          final permissions = await toRequest.request();
+          smsPermission = permissions[Permission.sms] ?? smsPermission;
+          locationPermission =
+              permissions[Permission.location] ?? locationPermission;
+        }
+      }
+      _locationPermissionDenied = !locationPermission.isGranted;
     } catch (_) {}
 
     // Get current location
@@ -69,9 +232,11 @@ class _SosScreenState extends State<SosScreen> {
       );
     } catch (e) {
       try {
-        position = await Geolocator.getLastKnownPosition();
+        position = await Geolocator.getLastKnownPosition()
+            .timeout(const Duration(seconds: 3));
       } catch (_) {}
     }
+    _locationUnavailable = position == null;
 
     String address = "";
     if (position != null) {
@@ -81,10 +246,24 @@ class _SosScreenState extends State<SosScreen> {
     }
 
     if (rawContacts.isEmpty) {
+      unawaited(SafetyHistoryService.instance.addEvent(
+        eventType: SafetyEventType.smartSosEmergency,
+        title: 'Emergency SOS Triggered - No Contacts',
+        description:
+            'SOS triggered but no emergency contacts configured. Location: ${_locationPermissionDenied ? "Permission denied" : _locationUnavailable ? "GPS unavailable" : address.isNotEmpty ? address : "${position?.latitude}, ${position?.longitude}"}. Offline: ${ConnectivityService.instance.isOffline}.',
+        riskScore: 100,
+        riskLevel: 'EMERGENCY',
+        detectedSignals: AIRiskEngine.instance.result.detectedSignals,
+      ));
+
       if (mounted) {
         setState(() {
           isSending = false;
-          statusMessage = "No Emergency Contacts Found. Entering Escape Mode...";
+          statusMessage = _locationPermissionDenied
+              ? 'Location permission denied. No GPS coordinates available. Entering Escape Mode.'
+              : _locationUnavailable
+              ? 'GPS unavailable. No coordinates available. Entering Escape Mode.'
+              : 'No Emergency Contacts Found. Entering Escape Mode...';
         });
 
         ScaffoldMessenger.of(context).showSnackBar(
@@ -110,42 +289,88 @@ class _SosScreenState extends State<SosScreen> {
           )
         : (customMsg.isNotEmpty ? "$customMsg\n📍 Location unavailable." : "🚨 SOS ALERT!\nI am in danger and need immediate help.\nLocation unavailable.");
 
-    int successCount = 0;
+    int initiatedCount = 0;
+    int composerCount = 0;
+    bool permissionDenied = !smsPermission.isGranted;
 
     for (String raw in rawContacts) {
       final contact = EmergencyContact.fromJson(raw);
       if (contact.phone.isEmpty) continue;
 
-      final sent = await NearbyHelpService.sendEmergencySms(
+      final result = await NearbyHelpService.sendEmergencySmsDetailed(
         phone: contact.phone,
         message: message,
       );
-      if (sent) successCount++;
+      switch (result) {
+        case SmsHandoffResult.requestAccepted:
+          initiatedCount++;
+          break;
+        case SmsHandoffResult.composerOpened:
+          composerCount++;
+          break;
+        case SmsHandoffResult.permissionDenied:
+          permissionDenied = true;
+          break;
+        case SmsHandoffResult.unavailable:
+          break;
+      }
     }
+
+    final handoffCount = initiatedCount + composerCount;
+    final isDispatched = initiatedCount > 0;
+    final resultMessage = initiatedCount > 0
+        ? 'Alert request accepted by telephony stack for $initiatedCount contact(s). Carrier delivery pending.'
+        : composerCount > 0
+        ? 'SMS composer opened for $composerCount contact(s). Must be sent manually; delivery is not confirmed.'
+        : permissionDenied
+        ? 'SMS permission denied. No SMS handoff was completed.'
+        : 'SMS handoff unavailable on this device.';
+    final locationMessage = _locationPermissionDenied
+        ? ' Location permission denied; no coordinates included.'
+        : _locationUnavailable
+        ? ' GPS unavailable; alert has no coordinates.'
+        : '';
+    final networkMessage = ConnectivityService.instance.isOffline
+        ? ' (Device is offline; relying on cellular telephony)'
+        : '';
+
+    // Record incident timeline entry in SafetyHistoryService
+    unawaited(SafetyHistoryService.instance.addEvent(
+      eventType: SafetyEventType.smartSosEmergency,
+      title: isDispatched
+          ? 'Emergency Alert Dispatched'
+          : composerCount > 0
+              ? 'Emergency Alert Pending (Composer Opened)'
+              : 'Emergency Alert Delivery Failed',
+      description:
+          '$resultMessage$locationMessage$networkMessage Contacts configured: ${rawContacts.length}. Telephony accepted: $initiatedCount, Composer: $composerCount. Reason: ${SmartSosService.instance.result.message}',
+      riskScore: 100,
+      riskLevel: 'EMERGENCY',
+      detectedSignals: AIRiskEngine.instance.result.detectedSignals,
+    ));
 
     if (mounted) {
       setState(() {
         isSending = false;
-        isSent = successCount > 0;
-        statusMessage = successCount > 0
-            ? "🚨 SOS Sent automatically to $successCount contact(s)!"
-            : "SOS dispatched. Entering Emergency Escape Mode...";
+        // Never report an alert as sent unless telephony request was accepted
+        isSent = isDispatched;
+        statusMessage = '$resultMessage$locationMessage$networkMessage';
       });
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          backgroundColor: successCount > 0 ? Colors.green : Colors.orange.shade800,
-          content: Text(
-            successCount > 0
-                ? "🚨 SOS Alert Sent to $successCount contact(s)!"
-                : "SOS activated. Opening Emergency Escape Mode...",
-          ),
+          backgroundColor: isDispatched
+              ? Colors.blue.shade800
+              : composerCount > 0
+                  ? Colors.orange.shade800
+                  : Colors.red.shade800,
+          content: Text(resultMessage + locationMessage + networkMessage),
           duration: const Duration(seconds: 3),
         ),
       );
 
       // Transition to Emergency Escape Mode
-      _autoOpenEscapeMode(contactsCount: successCount);
+      _autoOpenEscapeMode(contactsCount: handoffCount);
     }
   }
 
@@ -154,6 +379,19 @@ class _SosScreenState extends State<SosScreen> {
       if (!mounted || _navigatedToEscapeMode) return;
       _navigateToEscapeScreen(contactsCount: contactsCount, replaceRoute: true);
     });
+  }
+
+  Future<void> _openEmergencyDialer() async {
+    final opened = await NearbyHelpService.makePhoneCall('112');
+    if (!mounted) return;
+    setState(() {
+      statusMessage = opened
+          ? 'Dialer opened for 112. Call connection is not confirmed.'
+          : 'Emergency dialer unavailable on this device.';
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(statusMessage)),
+    );
   }
 
   void _navigateToEscapeScreen({int? contactsCount, bool replaceRoute = false}) {
@@ -196,11 +434,52 @@ class _SosScreenState extends State<SosScreen> {
     });
   }
 
-  @override
-  void dispose() {
-    timer?.cancel();
-    super.dispose();
+  // -------------------------------------------------------------------------
+  // SMART SOS UI HELPERS
+  // -------------------------------------------------------------------------
+
+  Color _smartSosColor(SmartSosLevel level) {
+    switch (level) {
+      case SmartSosLevel.monitoring:
+        return _safeGreen;
+      case SmartSosLevel.warning:
+        return _warningAmber;
+      case SmartSosLevel.prepare:
+        return _prepareOrange;
+      case SmartSosLevel.emergency:
+        return _emergencyRed;
+    }
   }
+
+  IconData _smartSosIcon(SmartSosLevel level) {
+    switch (level) {
+      case SmartSosLevel.monitoring:
+        return Icons.shield_rounded;
+      case SmartSosLevel.warning:
+        return Icons.warning_amber_rounded;
+      case SmartSosLevel.prepare:
+        return Icons.crisis_alert_rounded;
+      case SmartSosLevel.emergency:
+        return Icons.emergency_rounded;
+    }
+  }
+
+  String _smartSosDisplayMessage(SmartSosResult result) {
+    switch (result.level) {
+      case SmartSosLevel.monitoring:
+        return "SheShield AI is actively monitoring your safety signals.";
+      case SmartSosLevel.warning:
+        return "An unusual safety signal was detected. Stay alert and aware.";
+      case SmartSosLevel.prepare:
+        return "Multiple unusual safety signals detected. Stay alert.";
+      case SmartSosLevel.emergency:
+        return "High-risk signals detected. Emergency protection is required.";
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // BUILD
+  // -------------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
@@ -224,7 +503,7 @@ class _SosScreenState extends State<SosScreen> {
               ),
               const SizedBox(height: 15),
               Text(
-                isSent ? "SOS Alert Sent!" : "Emergency Alert",
+                isSent ? "SOS Handoff Initiated" : "Emergency Alert",
                 style: const TextStyle(
                   fontSize: 26,
                   fontWeight: FontWeight.bold,
@@ -255,7 +534,14 @@ class _SosScreenState extends State<SosScreen> {
                   color: isSent ? Colors.green.shade800 : Colors.black87,
                 ),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
+
+              // =============================================================
+              // SMART SOS STATUS PANEL
+              // =============================================================
+              _buildSmartSosPanel(),
+
+              const SizedBox(height: 20),
 
               // Emergency Escape Mode Button
               SizedBox(
@@ -328,7 +614,7 @@ class _SosScreenState extends State<SosScreen> {
                       borderRadius: BorderRadius.circular(14),
                     ),
                   ),
-                  onPressed: () => NearbyHelpService.makePhoneCall("112"),
+                  onPressed: _openEmergencyDialer,
                   icon: const Icon(Icons.phone_in_talk),
                   label: const Text(
                     "Call Police Emergency (112)",
@@ -373,7 +659,14 @@ class _SosScreenState extends State<SosScreen> {
                 child: TextButton(
                   onPressed: () {
                     timer?.cancel();
-                    AIGuardianService.instance.cancelManualSos();
+                    if (!isSent) {
+                      AIGuardianService.instance.cancelManualSos();
+                      SmartSosService.instance.reset();
+                    }
+                    unawaited(
+                      BackgroundGuardianService.instance.dismissEmergencyNotification(),
+                    );
+                    BackgroundGuardianService.instance.markEmergencyFlowClosed();
                     Navigator.pop(context);
                   },
                   child: Text(
@@ -388,6 +681,184 @@ class _SosScreenState extends State<SosScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // SMART SOS PANEL WIDGET
+  // -------------------------------------------------------------------------
+
+  Widget _buildSmartSosPanel() {
+    final SmartSosLevel level = _smartSosResult.level;
+    final int riskScore = _smartSosResult.riskScore;
+    final Color accentColor = _smartSosColor(level);
+    final IconData icon = _smartSosIcon(level);
+    final String displayMessage = _smartSosDisplayMessage(_smartSosResult);
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            accentColor.withValues(alpha: 0.08),
+            accentColor.withValues(alpha: 0.03),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: accentColor.withValues(alpha: 0.35),
+          width: 1.5,
+        ),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header row
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: accentColor.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, color: accentColor, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      "SMART SOS",
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.4,
+                        color: _purple,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      "Status: ${_smartSosResult.title}",
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: accentColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // Risk score badge
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: accentColor.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: accentColor.withValues(alpha: 0.4),
+                    width: 1,
+                  ),
+                ),
+                child: Text(
+                  "$riskScore",
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: accentColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 12),
+
+          // Risk score label
+          Text(
+            "Risk Score: $riskScore / 100",
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: Colors.grey.shade700,
+            ),
+          ),
+
+          const SizedBox(height: 6),
+
+          // Risk score progress bar
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: riskScore / 100.0,
+              minHeight: 6,
+              backgroundColor: Colors.grey.shade200,
+              valueColor: AlwaysStoppedAnimation<Color>(accentColor),
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // Safety message
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              "\"$displayMessage\"",
+              style: TextStyle(
+                fontSize: 13,
+                fontStyle: FontStyle.italic,
+                color: Colors.grey.shade800,
+                height: 1.4,
+              ),
+            ),
+          ),
+
+          // Show escalation notice for EMERGENCY
+          if (level == SmartSosLevel.emergency) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: _emergencyRed.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: _emergencyRed.withValues(alpha: 0.3),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.warning_rounded,
+                    color: _emergencyRed,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      "Smart SOS has escalated to EMERGENCY. SOS is being activated.",
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: _emergencyRed,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

@@ -20,6 +20,8 @@
 
     # Local Storage
     shared_preferences: ^2.5.3
+    connectivity_plus: ^6.1.4
+    battery_plus: ^6.1.4
 
     # Location
     geolocator: ^13.0.2
@@ -39,6 +41,11 @@
     permission_handler: ^11.4.0
     camera: ^0.12.0+2
     sensors_plus: ^6.1.1
+    path_provider: ^2.1.6
+    path: ^1.9.1
+    record: ^7.1.2
+    audioplayers: ^6.8.1
+    video_player: ^2.14.1
 
   dev_dependencies:
     flutter_test:

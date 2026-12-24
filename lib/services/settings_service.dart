@@ -30,6 +30,11 @@ class SettingsService extends ChangeNotifier {
   static const String _keyAlertSound = 'settings_alert_sound';
   static const String _keyVibration = 'settings_vibration';
   static const String _keySosSound = 'settings_sos_sound';
+  static const String _keyShakeSensitivity = 'settings_shake_sensitivity';
+  static const String _keyResumeProtectionOnBoot = 'settings_resume_protection_on_boot';
+  static const String _keyShakeCooldownMs = 'settings_shake_cooldown_ms';
+  static const String _keyEmergencyConfirmationMode = 'settings_emergency_confirmation_mode';
+  static const String _keyEmergencyCountdownSeconds = 'settings_emergency_countdown_seconds';
 
   // Default values
   int _sosCountdown = 5;
@@ -51,6 +56,11 @@ class SettingsService extends ChangeNotifier {
   bool _alertSound = true;
   bool _vibration = true;
   bool _sosSound = true;
+  String _shakeSensitivity = 'medium'; // 'low', 'medium', 'high'
+  bool _resumeProtectionOnBoot = true;
+  int _shakeCooldownMs = 3500;
+  String _emergencyConfirmationMode = 'auto_dispatch'; // 'auto_dispatch', 'manual_confirmation'
+  int _emergencyCountdownSeconds = 10;
 
   // Getters
   int get sosCountdown => _sosCountdown;
@@ -72,6 +82,24 @@ class SettingsService extends ChangeNotifier {
   bool get alertSound => _alertSound;
   bool get vibration => _vibration;
   bool get sosSound => _sosSound;
+  String get emergencyConfirmationMode => _emergencyConfirmationMode;
+  bool get isAutoDispatchEnabled => _emergencyConfirmationMode == 'auto_dispatch';
+  int get emergencyCountdownSeconds => _emergencyCountdownSeconds;
+  String get shakeSensitivity => _shakeSensitivity;
+  bool get resumeProtectionOnBoot => _resumeProtectionOnBoot;
+  int get shakeCooldownMs => _shakeCooldownMs;
+
+  double get shakeThreshold {
+    switch (_shakeSensitivity) {
+      case 'high':
+        return 15.0; // Higher sensitivity (triggers easier)
+      case 'low':
+        return 27.0; // Lower sensitivity (requires violent shaking)
+      case 'medium':
+      default:
+        return 20.0; // Standard balanced threshold
+    }
+  }
 
   /// Initializes SharedPreferences and loads saved settings
   Future<void> init() async {
@@ -115,6 +143,11 @@ class SettingsService extends ChangeNotifier {
     _alertSound = _prefs!.getBool(_keyAlertSound) ?? true;
     _vibration = _prefs!.getBool(_keyVibration) ?? true;
     _sosSound = _prefs!.getBool(_keySosSound) ?? true;
+    _shakeSensitivity = _prefs!.getString(_keyShakeSensitivity) ?? 'medium';
+    _resumeProtectionOnBoot = _prefs!.getBool(_keyResumeProtectionOnBoot) ?? true;
+    _shakeCooldownMs = _prefs!.getInt(_keyShakeCooldownMs) ?? 3500;
+    _emergencyConfirmationMode = _prefs!.getString(_keyEmergencyConfirmationMode) ?? 'auto_dispatch';
+    _emergencyCountdownSeconds = _prefs!.getInt(_keyEmergencyCountdownSeconds) ?? 10;
 
     notifyListeners();
   }
@@ -245,6 +278,33 @@ class SettingsService extends ChangeNotifier {
   Future<void> setSosSound(bool value) async {
     _sosSound = value;
     await _prefs?.setBool(_keySosSound, value);
+    notifyListeners();
+  }
+
+  Future<void> setShakeSensitivity(String value) async {
+    if (value != 'low' && value != 'medium' && value != 'high') return;
+    _shakeSensitivity = value;
+    await _prefs?.setString(_keyShakeSensitivity, value);
+    notifyListeners();
+  }
+
+  Future<void> setResumeProtectionOnBoot(bool value) async {
+    _resumeProtectionOnBoot = value;
+    await _prefs?.setBool(_keyResumeProtectionOnBoot, value);
+    notifyListeners();
+  }
+
+  Future<void> setEmergencyConfirmationMode(String mode) async {
+    if (mode != 'auto_dispatch' && mode != 'manual_confirmation') return;
+    _emergencyConfirmationMode = mode;
+    await _prefs?.setString(_keyEmergencyConfirmationMode, mode);
+    notifyListeners();
+  }
+
+  Future<void> setEmergencyCountdownSeconds(int seconds) async {
+    if (seconds < 3 || seconds > 30) return;
+    _emergencyCountdownSeconds = seconds;
+    await _prefs?.setInt(_keyEmergencyCountdownSeconds, seconds);
     notifyListeners();
   }
 }

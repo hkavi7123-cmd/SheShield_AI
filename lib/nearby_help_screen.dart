@@ -291,8 +291,8 @@ class _NearbyHelpScreenState extends State<NearbyHelpScreen>
                             backgroundColor: sent ? Colors.green : Colors.red,
                             content: Text(
                               sent
-                                  ? "🚨 Emergency live location SMS sent to ${point.name}!"
-                                  : "Failed to send SMS. Please verify permissions.",
+                                  ? "🚨 Emergency live location SMS handoff initiated for ${point.name}."
+                                  : "Failed to initiate SMS handoff. Please verify permissions.",
                             ),
                           ),
                         );

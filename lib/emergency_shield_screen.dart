@@ -8,6 +8,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:url_launcher/url_launcher.dart';
+import 'services/recording_storage_service.dart';
 
 class EmergencyShieldScreen extends StatefulWidget {
   final bool triggeredByShake;
@@ -21,7 +22,8 @@ class EmergencyShieldScreen extends StatefulWidget {
   State<EmergencyShieldScreen> createState() => _EmergencyShieldScreenState();
 }
 
-class _EmergencyShieldScreenState extends State<EmergencyShieldScreen> {
+class _EmergencyShieldScreenState extends State<EmergencyShieldScreen>
+    with WidgetsBindingObserver {
   static const MethodChannel _smsChannel = MethodChannel('com.sheshieldai/sms');
 
   // Camera
@@ -47,6 +49,7 @@ class _EmergencyShieldScreenState extends State<EmergencyShieldScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initializeAllEmergencyServices();
   }
 
@@ -351,17 +354,17 @@ class _EmergencyShieldScreenState extends State<EmergencyShieldScreen> {
         _isSendingSos = false;
         _sosSent = sentSuccessCount > 0;
         _sosStatusText = sentSuccessCount > 0
-            ? "🚨 SOS SMS sent automatically to $sentSuccessCount contact(s)!"
+            ? "🚨 SOS SMS handoff initiated for $sentSuccessCount contact(s); delivery status is unknown."
             : "SOS dispatch failed. Please check permissions.";
       });
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          backgroundColor: sentSuccessCount > 0 ? Colors.green : Colors.red,
+          backgroundColor: sentSuccessCount > 0 ? Colors.green.shade800 : Colors.red.shade700,
           content: Text(
             sentSuccessCount > 0
-                ? "🚨 SOS Alert Sent Automatically to $sentSuccessCount Contact(s)!"
-                : "Failed to send SOS. Please check SMS permissions.",
+                ? "🚨 SOS handoff initiated for $sentSuccessCount contact(s); delivery status is unknown."
+                : "Failed to initiate SOS. Please check SMS permissions.",
           ),
           duration: const Duration(seconds: 5),
         ),
@@ -375,8 +378,18 @@ class _EmergencyShieldScreenState extends State<EmergencyShieldScreen> {
 
     if (_cameraController != null && _isRecordingVideo) {
       try {
-        await _cameraController!.stopVideoRecording();
-      } catch (_) {}
+        final videoXFile = await _cameraController!.stopVideoRecording();
+        _isRecordingVideo = false;
+        await RecordingStorageService.instance.saveVideoRecording(
+          xFile: videoXFile,
+          durationSeconds: _recordingSeconds,
+          triggerReason: widget.triggeredByShake
+              ? "Emergency Shield (Shake)"
+              : "Emergency Shield (Manual)",
+        );
+      } catch (e) {
+        debugPrint("Error saving emergency video: $e");
+      }
     }
 
     if (mounted) {
@@ -385,7 +398,62 @@ class _EmergencyShieldScreenState extends State<EmergencyShieldScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    final CameraController? controller = _cameraController;
+
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
+      if (controller != null && controller.value.isInitialized) {
+        if (_isRecordingVideo) {
+          _saveActiveVideoRecordingOnPause();
+        } else {
+          controller.dispose();
+          _cameraController = null;
+          if (mounted) {
+            setState(() {
+              _isCameraInitialized = false;
+            });
+          }
+        }
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (_cameraController == null && _cameras.isNotEmpty && mounted) {
+        _startCameraWithIndex(_selectedCameraIndex);
+      }
+    }
+  }
+
+  Future<void> _saveActiveVideoRecordingOnPause() async {
+    _recordingTimer?.cancel();
+    if (_cameraController != null && _isRecordingVideo) {
+      try {
+        final videoXFile = await _cameraController!.stopVideoRecording();
+        _isRecordingVideo = false;
+        await RecordingStorageService.instance.saveVideoRecording(
+          xFile: videoXFile,
+          durationSeconds: _recordingSeconds,
+          triggerReason: widget.triggeredByShake
+              ? "Emergency Shield (Shake - Backgrounded)"
+              : "Emergency Shield (Manual - Backgrounded)",
+        );
+      } catch (e) {
+        debugPrint("Error auto-saving emergency video on pause: $e");
+      } finally {
+        await _cameraController?.dispose();
+        _cameraController = null;
+        if (mounted) {
+          setState(() {
+            _isCameraInitialized = false;
+            _isRecordingVideo = false;
+          });
+        }
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _recordingTimer?.cancel();
     _speech.stop();
     _cameraController?.dispose();
@@ -400,14 +468,21 @@ class _EmergencyShieldScreenState extends State<EmergencyShieldScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: SafeArea(
-        child: Stack(
-          children: [
-            // ==========================================
-            // CAMERA PREVIEW BACKGROUND
-            // ==========================================
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _stopAndExit();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: SafeArea(
+          child: Stack(
+            children: [
+              // ==========================================
+              // CAMERA PREVIEW BACKGROUND
+              // ==========================================
             Positioned.fill(
               child: _isCameraInitialized && _cameraController != null
                   ? CameraPreview(_cameraController!)
@@ -664,6 +739,7 @@ class _EmergencyShieldScreenState extends State<EmergencyShieldScreen> {
           ],
         ),
       ),
-    );
-  }
+    ),
+  );
+}
 }

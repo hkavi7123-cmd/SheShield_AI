@@ -80,6 +80,8 @@ class AIRiskEngine extends ChangeNotifier {
 
   static const int suspiciousTransportPoints = 15;
 
+  static const int safeZoneExitPoints = 10;
+
   // ---------------------------------------------------------------------------
   // CALCULATE RISK
   // ---------------------------------------------------------------------------
@@ -89,6 +91,7 @@ class AIRiskEngine extends ChangeNotifier {
     required bool abnormalMovement,
     required bool emergencyVoice,
     required bool suspiciousTransport,
+    bool safeZoneExit = false,
 
     /// When false, the result is updated but this engine
     /// does not notify its own listeners.
@@ -134,6 +137,15 @@ class AIRiskEngine extends ChangeNotifier {
 
       signals.add(
         "Unusual transport behaviour detected",
+      );
+    }
+
+    // Safe zone exit
+    if (safeZoneExit) {
+      score += safeZoneExitPoints;
+
+      signals.add(
+        "User left configured safe zone",
       );
     }
 
@@ -266,6 +278,7 @@ class AIRiskEngine extends ChangeNotifier {
     bool abnormalMovement = false,
     bool emergencyVoice = false,
     bool suspiciousTransport = false,
+    bool safeZoneExit = false,
     bool notify = true,
   }) {
     calculateRisk(
@@ -273,6 +286,7 @@ class AIRiskEngine extends ChangeNotifier {
       abnormalMovement: abnormalMovement,
       emergencyVoice: emergencyVoice,
       suspiciousTransport: suspiciousTransport,
+      safeZoneExit: safeZoneExit,
       notify: notify,
     );
   }

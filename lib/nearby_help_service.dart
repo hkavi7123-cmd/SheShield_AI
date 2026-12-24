@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
@@ -56,12 +57,42 @@ class EmergencyHelpPoint {
 class NearbyHelpService {
   static const MethodChannel _smsChannel = MethodChannel('com.sheshieldai/sms');
 
+  static Future<SmsHandoffResult> sendEmergencySmsDetailed({
+    required String phone,
+    required String message,
+  }) async {
+    final cleanPhone = phone.replaceAll(RegExp(r'[^0-9+]'), '');
+    if (cleanPhone.isEmpty) return SmsHandoffResult.unavailable;
+    PermissionStatus permission = PermissionStatus.denied;
+    try {
+      permission = await Permission.sms.status;
+    } catch (_) {}
+    try {
+      final accepted = await _smsChannel.invokeMethod<bool>(
+        'sendDirectSms',
+        {'phone': cleanPhone, 'message': message},
+      );
+      if (accepted == true) return SmsHandoffResult.requestAccepted;
+    } catch (_) {}
+    try {
+      final uri = Uri.parse('sms:$cleanPhone?body=${Uri.encodeComponent(message)}');
+      if (await canLaunchUrl(uri)) {
+        final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        if (opened) return SmsHandoffResult.composerOpened;
+      }
+    } catch (_) {}
+    return permission.isDenied || permission.isPermanentlyDenied
+        ? SmsHandoffResult.permissionDenied
+        : SmsHandoffResult.unavailable;
+  }
+
   // =========================================================
   // REVERSE GEOCODING
   // =========================================================
   static Future<String> getAddressFromCoordinates(double lat, double lng) async {
     try {
-      List<Placemark> placemarks = await placemarkFromCoordinates(lat, lng);
+      List<Placemark> placemarks = await placemarkFromCoordinates(lat, lng)
+          .timeout(const Duration(seconds: 4));
       if (placemarks.isNotEmpty) {
         final p = placemarks.first;
         List<String> parts = [];
@@ -125,33 +156,9 @@ class NearbyHelpService {
     required String phone,
     required String message,
   }) async {
-    final cleanPhone = phone.replaceAll(RegExp(r'[^0-9+]'), '');
-    if (cleanPhone.isEmpty) return false;
-
-    // 1. Try native direct background SMS
-    try {
-      final bool? result = await _smsChannel.invokeMethod<bool>(
-        'sendDirectSms',
-        {
-          'phone': cleanPhone,
-          'message': message,
-        },
-      );
-      if (result == true) return true;
-    } catch (_) {}
-
-    // 2. Fallback to SMS app URL launcher
-    try {
-      final Uri smsUri = Uri.parse(
-        "sms:$cleanPhone?body=${Uri.encodeComponent(message)}",
-      );
-      if (await canLaunchUrl(smsUri)) {
-        await launchUrl(smsUri, mode: LaunchMode.externalApplication);
-        return true;
-      }
-    } catch (_) {}
-
-    return false;
+    final result = await sendEmergencySmsDetailed(phone: phone, message: message);
+    return result == SmsHandoffResult.requestAccepted ||
+        result == SmsHandoffResult.composerOpened;
   }
 
   /// WhatsApp dispatch
@@ -436,4 +443,11 @@ out center 25;
       },
     ];
   }
+}
+
+enum SmsHandoffResult {
+  requestAccepted,
+  composerOpened,
+  permissionDenied,
+  unavailable,
 }

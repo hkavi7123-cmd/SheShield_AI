@@ -1,8 +1,67 @@
-﻿.dart_tool/
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.buildlog/
+.history
+.svn/
+migrate_working_dir/
+scratch/
+
+# IntelliJ IDEA / Android Studio
+*.iml
+*.ipr
+*.iws
 .idea/
-build/
+
+# Visual Studio Code
+.vscode/
+
+# Flutter / Dart / Pub
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
 .flutter-plugins
 .flutter-plugins-dependencies
 .packages
-.pub/
+.pub-cache/
+build/
+**/build/
 coverage/
+
+# Android Local & Build Artifacts
+**/android/**/gradle-wrapper.jar
+**/android/.gradle
+**/android/captures/
+**/android/local.properties
+**/android/**/GeneratedPluginRegistrant.java
+
+# Keystores & Signing Secrets
+*.jks
+*.keystore
+key.properties
+**/android/app/key.properties
+
+# Environment Variables & Secret Files
+*.env
+.env
+.env.*
+*.key
+*.pem
+*.p12
+
+# Local Media & Incident Recordings (Privacy)
+sheshield_recordings/
+*.mp4
+*.m4a
+*.wav
+*.aac
+
+# Windows System Files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/

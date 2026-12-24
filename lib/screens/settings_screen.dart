@@ -7,6 +7,9 @@ import '../login_screen.dart';
 import '../emergency_contact_screen.dart';
 import '../live_location_screen.dart';
 import '../nearby_police_screen.dart';
+import '../battery_safety_screen.dart';
+import '../battery_service.dart';
+import 'recording_history_screen.dart';
 
 /// Comprehensive, modern Settings Screen for SheShield AI.
 class SettingsScreen extends StatefulWidget {
@@ -442,6 +445,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   const Divider(height: 1),
                   ListTile(
+                    leading: const Icon(Icons.video_library_rounded, color: Colors.purple),
+                    title: const Text("Recording History"),
+                    subtitle: const Text("View and replay private audio & video evidence", style: TextStyle(fontSize: 12)),
+                    trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Colors.grey),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const RecordingHistoryScreen()),
+                      );
+                    },
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
                     leading: const Icon(Icons.timer_outlined, color: Colors.deepOrange),
                     title: const Text("SOS Countdown"),
                     subtitle: Text("${_settings.sosCountdown} seconds before auto-dispatch", style: const TextStyle(fontSize: 12)),
@@ -469,6 +485,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     trailing: const Icon(Icons.edit_outlined, size: 18, color: Colors.deepPurple),
                     onTap: _showEditEmergencyMessageDialog,
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.battery_saver_rounded, color: Colors.green),
+                    title: const Text("Battery-Aware Safety Mode"),
+                    subtitle: Text(
+                      BatteryService.instance.isEnabled
+                          ? "Active (${BatteryService.instance.batteryLevel}% • ${BatteryService.instance.currentMode.label})"
+                          : "Disabled (High precision default)",
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Colors.grey),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const BatterySafetyScreen()),
+                      );
+                    },
                   ),
                 ],
               ),
